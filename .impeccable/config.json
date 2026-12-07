@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "buried-raster",
+        "value": "*",
+        "files": [
+          "index.html"
+        ],
+        "createdAt": "2026-12-07T18:41:27.434Z",
+        "reason": "agent: #grabHint starts at opacity 0 and fades to 1 via .show while the cat is held; headless test confirmed it reaches opacity 1"
+      }
+    ]
+  }
+}
