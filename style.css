@@ -3,13 +3,23 @@ html {
     margin: 0;
     padding: 0;
     overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
 }
 
 canvas {
     background-color: #3d3d3d;
     display: block;
-    width: 100vw;
-    height: 100vh;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    image-rendering: pixelated;
+    touch-action: none;
 
     transition: filter 0.5s ease-in-out;
 }
@@ -46,18 +56,21 @@ canvas {
     transition: transform 0.25s ease-out;
 }
 
-#grabButton:hover,
 #grabButton:focus-visible,
 #grabButton[aria-pressed="true"] {
     opacity: 1;
 }
 
-#grabButton:hover {
-    transform: translateY(-3px);
-}
+/* real hover only, so it doesn't stick after a tap */
+@media (hover: hover) {
+    #grabButton:hover {
+        opacity: 1;
+        transform: translateY(-3px);
+    }
 
-#grabButton:hover img {
-    transform: rotate(-8deg);
+    #grabButton:hover img {
+        transform: rotate(-8deg);
+    }
 }
 
 #grabButton:active {
@@ -68,7 +81,6 @@ canvas {
     position: fixed;
     left: 50%;
     bottom: 36px;
-    width: 213px;
     height: 48px;
     image-rendering: pixelated;
     pointer-events: none;
@@ -80,4 +92,75 @@ canvas {
 #grabHint.show {
     opacity: 1;
     transform: translate(-50%, 0);
+}
+
+#grabButton img,
+#grabHint {
+    pointer-events: none;
+}
+
+#grabButton .exit-icon {
+    display: none;
+}
+
+/* TOUCH */
+#joystick {
+    display: none;
+    position: fixed;
+    right: calc(28px + env(safe-area-inset-right));
+    bottom: calc(28px + env(safe-area-inset-bottom));
+    box-sizing: border-box;
+    width: 124px;
+    height: 124px;
+    place-items: center;
+    background: rgba(0, 0, 0, 0.38);
+    border: 4px solid #fff;
+    border-radius: 50%;
+    touch-action: none;
+}
+
+#joystickKnob {
+    width: 40px;
+    height: 40px;
+    background: #fff;
+    border-radius: 50%;
+    pointer-events: none;
+    transition: transform 0.15s ease-out;
+}
+
+/* follow the thumb exactly while it's down, ease back when it lifts */
+#joystick.active #joystickKnob {
+    transition: none;
+}
+
+@media (hover: none) and (pointer: coarse) {
+    #joystick {
+        display: grid;
+    }
+
+    #grabButton {
+        right: auto;
+        left: calc(28px + env(safe-area-inset-left));
+        bottom: calc(28px + env(safe-area-inset-bottom));
+        touch-action: manipulation;
+    }
+
+    /* no ESC key: the hand button becomes the exit button instead */
+    #grabHint {
+        display: none;
+    }
+
+    #grabButton[aria-pressed="true"] {
+        background: #b8453c;
+    }
+
+    #grabButton[aria-pressed="true"] .hand-icon {
+        display: none;
+    }
+
+    #grabButton[aria-pressed="true"] .exit-icon {
+        display: block;
+        width: 52px;
+        height: 52px;
+    }
 }

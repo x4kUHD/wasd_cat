@@ -20,7 +20,9 @@ const CONFIG = {
     MAP_WIDTH: 64,
     MAP_HEIGHT: 64,
     MOVE_SPEED: 3,
-    SCALE: 5
+    SCALE: 5,       // set by resizeHandle
+    SCALE_LARGE: 5,
+    SCALE_SMALL: 3  // phones
 }
 
 // USER STATE (x, y)
@@ -395,8 +397,10 @@ function resizeHandle() {
     // note: setTimeout(fn, delay) schedules a function to run once after a specififed number of milliseconds. returns a timeout ID
     resizeTimer = setTimeout(() => {
         // set width / height
-        canvas.width = window.innerWidth
-        canvas.height = window.innerHeight
+        // match the size on the page exactly, or the picture gets stretched
+        canvas.width = canvas.clientWidth
+        canvas.height = canvas.clientHeight
+        CONFIG.SCALE = Math.min(canvas.width, canvas.height) < 600 ? CONFIG.SCALE_SMALL : CONFIG.SCALE_LARGE
         ctx.scale(CONFIG.SCALE, CONFIG.SCALE)
 
         // re-disbale smoothing since change width height resets context
@@ -446,10 +450,9 @@ function update(dt) {
     let newX = userState.x
     let newY = userState.y
 
-    if (keys.w) newY -= dist
-    if (keys.s) newY += dist
-    if (keys.a) newX -= dist
-    if (keys.d) newX += dist
+    const move = moveInput()
+    newX += move.x * dist
+    newY += move.y * dist
 
     // COLLISION
     // We check collision at the feet (y + 0.8)
@@ -467,13 +470,14 @@ function update(dt) {
 
     // MOVEMENT
     // movement state for animation
-    userState.isMoving = keys.w !== keys.s || keys.a !== keys.d // opposite keys cancel out
+    userState.isMoving = move.x !== 0 || move.y !== 0
 
     // get direction
-    let dirY = keys.w === keys.s ? "" : (keys.w ? "N" : "S")
-    let dirX = keys.a === keys.d ? "" : (keys.a ? "W" : "E")
-
-    if (dirY || dirX) userState.facing = dirY + dirX
+    if (userState.isMoving) {
+        // nearest of 8 directions, clockwise from east
+        const eighth = Math.round(Math.atan2(move.y, move.x) / (Math.PI / 4))
+        userState.facing = ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][(eighth + 8) % 8]
+    }
 
     // animation timers
     if (userState.isMoving) {
@@ -511,10 +515,11 @@ function updateCamera(dt) {
     const targetY = (userState.y * CONFIG.TILE_SIZE) - centerY + (CONFIG.TILE_SIZE / 2);
 
     if (grab.mode === "holding") {
-        // the cat is on the mouse, so WASD looks around instead
+        // the cat is on the mouse, so WASD / the joystick looks around instead
         const pan = CONFIG.MOVE_SPEED * 2 * CONFIG.TILE_SIZE * dt
-        camera.x += ((keys.d ? 1 : 0) - (keys.a ? 1 : 0)) * pan
-        camera.y += ((keys.s ? 1 : 0) - (keys.w ? 1 : 0)) * pan
+        const move = moveInput()
+        camera.x += move.x * pan
+        camera.y += move.y * pan
     } else {
         // after a drop, the leftover distance to the cat shrinks to nothing
         const ease = Math.exp(-5 * dt)
@@ -707,9 +712,9 @@ function drawCat() {
 }
 
 // GRABBING THE CAT
-// off -> (button) -> reaching -> (click the cat) -> holding -> (esc) -> off
-const grab = { mode: "off", angle: 0, spin: 0, kick: 0, time: 0, lastX: 0 }
-const mouse = { x: 0, y: 0, onCanvas: false } // screen pixels
+// off -> (button) -> reaching -> (click the cat) -> holding -> (esc, or the exit button) -> off
+const grab = { mode: "off", angle: 0, spin: 0, kick: 0, time: 0, lastX: 0, pointer: null }
+const mouse = { x: 0, y: 0, onCanvas: false, touch: false } // screen pixels
 const grabButton = document.getElementById("grabButton")
 const grabHint = document.getElementById("grabHint")
 
@@ -725,6 +730,7 @@ function setGrabMode(mode) {
     grab.mode = mode
     canvas.classList.toggle("hand-cursor", mode !== "off")
     grabButton.setAttribute("aria-pressed", mode !== "off")
+    grabButton.setAttribute("aria-label", mode === "holding" ? "Let go of the cat" : mode === "reaching" ? "Cancel" : "Grab the cat")
     grabHint.classList.toggle("show", mode === "holding")
 }
 
@@ -732,7 +738,8 @@ function mouseOverCat() {
     const m = mouseWorld()
     const x = m.x - userState.x * CONFIG.TILE_SIZE
     const y = m.y - userState.y * CONFIG.TILE_SIZE + userState.z
-    return x > 2 && x < 30 && y > -2 && y < 32
+    const pad = mouse.touch ? 10 : 0 // fingers are big
+    return x > 2 - pad && x < 30 + pad && y > -2 - pad && y < 32 + pad
 }
 
 function pickUp() {
@@ -784,6 +791,13 @@ function drawHand() {
     const x = snap(mouse.x / CONFIG.SCALE)
     const y = snap(mouse.y / CONFIG.SCALE)
 
+    if (grab.mode === "reaching" && mouse.touch) {
+        // no cursor on a touch screen, so the hand hovers over the cat as a prompt
+        const cat = catCenter()
+        const bob = Math.round(Math.sin(performance.now() / 160) * 2)
+        ctx.drawImage(handOpen, snap(cat.x - camera.x - 8), snap(cat.y - camera.y - 40) + bob)
+        return
+    }
     if (grab.mode === "reaching") {
         if (!mouse.onCanvas) return
         // bob when the cat is in reach
@@ -803,7 +817,61 @@ function drawHand() {
     ctx.drawImage(handGrab, x - 8.5, y - 11)
 }
 
+// JOYSTICK (touch screens)
+const joystick = document.getElementById("joystick")
+const joystickKnob = document.getElementById("joystickKnob")
+const stick = { x: 0, y: 0, pointer: null } // x, y from -1 to 1
+
+// keyboard and joystick combined. opposite keys cancel out
+function moveInput() {
+    const x = (keys.d ? 1 : 0) - (keys.a ? 1 : 0)
+    const y = (keys.s ? 1 : 0) - (keys.w ? 1 : 0)
+    return x || y ? { x, y } : { x: stick.x, y: stick.y }
+}
+
+function moveStick(e) {
+    const box = joystick.getBoundingClientRect()
+    const reach = (box.width - joystickKnob.offsetWidth) / 2 - 4
+    let x = (e.clientX - box.left - box.width / 2) / reach
+    let y = (e.clientY - box.top - box.height / 2) / reach
+    const length = Math.hypot(x, y)
+    if (length > 1) {
+        x /= length
+        y /= length
+    }
+    joystickKnob.style.transform = `translate(${x * reach}px, ${y * reach}px)`
+    // ignore tiny wobbles around the middle
+    const dead = length < 0.15
+    stick.x = dead ? 0 : x
+    stick.y = dead ? 0 : y
+}
+
+function releaseStick() {
+    Object.assign(stick, { x: 0, y: 0, pointer: null })
+    joystick.classList.remove("active")
+    joystickKnob.style.transform = ""
+}
+
+joystick.addEventListener("pointerdown", (e) => {
+    if (stick.pointer !== null) return
+    stick.pointer = e.pointerId
+    joystick.setPointerCapture(e.pointerId)
+    joystick.classList.add("active")
+    moveStick(e)
+})
+joystick.addEventListener("pointermove", (e) => { if (e.pointerId === stick.pointer) moveStick(e) })
+for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    joystick.addEventListener(type, (e) => { if (e.pointerId === stick.pointer) releaseStick() })
+}
+
+window.addEventListener("pointerdown", (e) => { mouse.touch = e.pointerType === "touch" }, true)
+// no long-press menu
+window.addEventListener("contextmenu", (e) => { if (mouse.touch) e.preventDefault() })
+
 window.addEventListener("pointermove", (e) => {
+    // with several fingers down, only the one dragging the cat counts
+    if (e.pointerId === stick.pointer) return
+    if (e.pointerType === "touch" && e.pointerId !== grab.pointer) return
     mouse.x = e.clientX
     mouse.y = e.clientY
     mouse.onCanvas = e.target === canvas
@@ -811,9 +879,19 @@ window.addEventListener("pointermove", (e) => {
 document.documentElement.addEventListener("pointerleave", () => { mouse.onCanvas = false })
 
 canvas.addEventListener("pointerdown", (e) => {
+    if (grab.mode === "holding" && e.pointerType !== "touch") return
     mouse.x = e.clientX
     mouse.y = e.clientY
-    if (grab.mode === "reaching" && mouseOverCat()) pickUp()
+    if (grab.mode === "holding") {
+        // the cat hops to wherever the finger lands
+        grab.pointer = e.pointerId
+        grab.lastX = mouseWorld().x
+        return
+    }
+    if (grab.mode === "reaching" && mouseOverCat()) {
+        grab.pointer = e.pointerId
+        pickUp()
+    }
 })
 
 grabButton.addEventListener("click", () => {
@@ -828,6 +906,7 @@ window.addEventListener("keyup", keyupHandle)
 window.addEventListener("blur", () => {
     // reset all keys to false when the player leaves the window
     keys.w = false; keys.a = false; keys.s = false; keys.d = false;
+    releaseStick()
 });
 
 function keydownHandle(e) {

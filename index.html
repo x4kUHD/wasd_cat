@@ -3,7 +3,7 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>wasd cat</title>
     <link rel="stylesheet" href="style.css">
     <link rel="icon" type="image/png" href="sprites/tempPlayer.png">
@@ -12,8 +12,12 @@
 <body>
     <canvas id="gameCanvas"></canvas>
     <img id="grabHint" src="sprites/hint_esc.png" alt="ESC to let go">
+    <div id="joystick" aria-hidden="true">
+        <div id="joystickKnob"></div>
+    </div>
     <button id="grabButton" type="button" aria-label="Grab the cat" aria-pressed="false">
-        <img src="sprites/hand_open.png" alt="" draggable="false">
+        <img class="hand-icon" src="sprites/hand_open.png" alt="" draggable="false">
+        <img class="exit-icon" src="sprites/icon_exit.png" alt="" draggable="false">
     </button>
     <script src="main.js"></script>
 </body>
