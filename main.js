@@ -359,7 +359,7 @@ function drawParticles() {
             ctx.fillRect(x, top, p.big ? 2 : 1, Math.abs(p.vz) > 60 ? 3 : 2)
             ctx.fillStyle = "#8fdcea"
             ctx.fillRect(x, top + (Math.abs(p.vz) > 60 ? 2 : 1), p.big ? 2 : 1, 1)
-        } else if (p.type === "sprinkle") {
+        } else if (p.type === "scrap") {
             ctx.fillStyle = p.color
             ctx.fillRect(x, y, 2, 1)
         } else if (p.type === "berry") {

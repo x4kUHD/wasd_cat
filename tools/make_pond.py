@@ -69,6 +69,9 @@ DEPTHS = [rgb(c) for c in ("#a5e6d3", "#79d3cf", "#50b8c8", "#3798b8", "#2a7aa3"
 STEPS = [0.07, 0.16, 0.29, 0.46, 0.64]
 
 
+ROCKS = np.zeros((H, W), bool)
+
+
 def make_base():
     img = np.zeros((H, W, 4))
     depth = (1 - F) + (n1 - 0.5) * 0.22 + (n2 - 0.5) * 0.08
@@ -121,7 +124,10 @@ def make_base():
     rim = (F >= 1) & (F < 1.035 + n2 * 0.045)
     img[rim] = rgb("#7db043")
     img[(F >= 1) & (F < 1.012 + n2 * 0.02)] = rgb("#5f9440")
-    # blades that lean over the near shore
+    save(img, "pond_base")
+
+    # the rest goes over the moving water: blades that lean over the shore
+    img = np.zeros((H, W, 4))
     for _ in range(330):
         t = rng.uniform(0, 2 * math.pi)
         k = 1 + 0.07 * math.sin(2 * t + 0.6) + 0.06 * math.sin(3 * t + 1.9) + 0.03 * math.sin(5 * t + 0.4)
@@ -138,7 +144,12 @@ def make_base():
         k = float(1 + 0.07 * math.sin(2 * t + 0.6) + 0.06 * math.sin(3 * t + 1.9) + 0.03 * math.sin(5 * t + 0.4))
         sx, sy = CX + math.cos(t) * RX * k * 1.02, CY + math.sin(t) * RY * k * 1.02 + (2 if math.sin(t) < 0 else 0)
         rock(img, sx, sy, r, rng.uniform(0, 6))
-    save(img, "pond_base")
+    # foam where the rocks stand in the water
+    solid = img[..., 3] == 255
+    q = np.pad(solid & ROCKS, 1)
+    beside = q[:-2, 1:-1] | q[1:-1, :-2] | q[1:-1, 2:]
+    img[beside & ~solid & WATER] = rgb("#f1fffb", 235)
+    save(img, "pond_shore")
 
 
 def rock(img, sx, sy, r, p):
@@ -149,7 +160,8 @@ def rock(img, sx, sy, r, p):
     edge = 1 + 1.15 / r
     sh = np.hypot((dx - 1) / (r + 1.5), (dy - r * 0.6) / (r * 0.35))
     m = (sh < 1) & (d >= edge)
-    img[m] = [(*mix(px, rgb("#2d4a3a"), 0.55)[:3], max(px[3], 120)) for px in img[m]]
+    img[m & (img[..., 3] < 255)] = rgb("#2d4a3a", 120)
+    ROCKS[d < edge] = True
     img[d < edge] = rgb("#54493f")
     img[d < 1] = rgb("#8d8273")
     img[(d < 1) & (dy < r * 0.28 + np.sin(dx * 0.9 + p))] = rgb("#bcae97")
@@ -388,17 +400,17 @@ def make_koi():
     save(img, "koi")
 
 
-# ---------------------------------------------------------------- cat in a donut floaty
+# ---------------------------------------------------------------- cat in a swim tube
 # 48x48 cells. columns N S E W NE NW SE SW, rows: paddle A, paddle B, then both with eyes closed
 INK = rgb("#433321")
+TUBE_X, TUBE_Y, TUBE_R, TUBE_r = 23.5, 31.5, 11.2, 2.2  # centre, ring radius, thickness
 
 
 def cat_head(kind, closed):
     name, box = {"S": ("cat_sit", (9, 1, 24, 12)), "E": ("cat_walk_E", (18, 3, 32, 15)), "N": ("cat_walk_N", (40, 1, 55, 11))}[kind]
-    im = Image.open(OUT / f"{name}.png").convert("RGBA")
     x0, y0, x1, y1 = box
     dy = 32 if closed and kind != "N" else 0
-    a = np.array(im)[y0 + dy:y1 + dy, x0:x1].astype(float)
+    a = np.array(Image.open(OUT / f"{name}.png").convert("RGBA"))[y0 + dy:y1 + dy, x0:x1].astype(float)
     a[a[..., 3] < 200] = 0
     return a
 
@@ -408,114 +420,147 @@ def stroke(img, path):
     for x, y in path:
         img[y - 1:y + 3, x:x + 2] = INK
         img[y:y + 2, x - 1:x + 3] = INK
-    for i, (x, y) in enumerate(path):
+    for x, y in path:
         img[y:y + 2, x:x + 2] = rgb("#eda860")
     for x, y in path[2::4]:
         img[y, x:x + 2] = rgb("#c28548")
 
 
-def floaty(direction, paddle, closed):
-    img = np.zeros((48, 48, 4))
-    flip = "W" in direction
-    kind = "E" if direction in ("E", "W", "SE", "SW") else direction[0]
-    Y, X = np.mgrid[0:48, 0:48]
-    cx, cy, rx, ry = 23.5, 31, 19.5, 9.5
-    top = np.hypot((X - cx) / rx, (Y - cy) / ry)
-    low = np.hypot((X - cx) / rx, (Y - cy - 6) / (ry * 0.98))
-    hull = (top < 1) | (low < 1) | ((np.abs(X - cx) < rx) & (Y > cy) & (Y < cy + 6))
-    drip = cy + np.sqrt(np.maximum(0, 1 - ((X - cx) / rx) ** 2)) * ry + np.sin(X * 0.62) * 1.5 - 0.4
-    img[hull] = rgb("#e6ac62")
-    img[hull & (Y > drip + 3.4)] = rgb("#c98a48")
-    icing = hull & (Y < drip)
-    img[icing] = rgb("#ee96b2")
-    img[icing & (Y > drip - 2)] = rgb("#d8749a")
-    img[icing & (top > 0.8) & (Y < cy - 3)] = rgb("#f9bdd0")
-    # sprinkles
-    for (sx, sy, horiz, c) in ((8, 29, 1, "#ffe382"), (10, 34, 0, "#6b8fe0"), (14, 25, 1, "#e2455f"), (13, 37, 1, "#fff6e0"), (18, 37, 0, "#ffe382"),
-                               (26, 38, 1, "#6b8fe0"), (32, 36, 0, "#e2455f"), (36, 33, 1, "#ffe382"), (39, 29, 0, "#fff6e0"), (34, 25, 1, "#6b8fe0"),
-                               (22, 23, 1, "#fff6e0"), (40, 33, 1, "#6b8fe0"), (6, 32, 0, "#e2455f"), (29, 24, 1, "#ffe382")):
-        for a, b in ((0, 0), (1, 0) if horiz else (0, 1)):
-            if icing[sy + b, sx + a]:
-                img[sy + b, sx + a] = rgb(c)
-    # hole
-    hx, hy, hrx, hry = cx, 29.5, 9.5, 4.2
-    hole = np.hypot((X - hx) / hrx, (Y - hy) / hry) < 1
-    lip = np.hypot((X - hx) / (hrx + 1.3), (Y - hy) / (hry + 1.2)) < 1
-    img[lip] = rgb("#c9668c")
-    img[hole] = rgb("#6e3a4c")
-    # shine
-    shine = np.abs(np.hypot((X - cx) / 13.2, (Y - cy + 0.5) / 6.4) - 1) < 0.045
-    img[shine & (X < 17) & (Y > 31) & (np.hypot(X - cx, 0) > 4)] = rgb("#fff4f7")
-    img[(np.abs(top - 0.87) < 0.045) & (X > 37) & (Y < 31) & (Y > 26)] = rgb("#fff4f7")
-    # outline
-    p = np.pad(hull, 1)
-    edge = hull & ~(p[:-2, 1:-1] & p[2:, 1:-1] & p[1:-1, :-2] & p[1:-1, 2:])
-    img[edge] = INK
+def make_tube():
+    """a real torus seen from above at 30 degrees, cut down to flat tones. returns (far half, near half)"""
+    ss = 4
+    light = np.array([-0.4, 0.3, 0.87])
+    blue, white = ("#a9cbfb", "#7fa8ee", "#5679c9"), ("#ffffff", "#eef2fc", "#b9c5e4")
+    halves = []
+    for near in (False, True):
+        label = -np.ones((48 * ss, 48 * ss), int)
+        depth = np.full((48 * ss, 48 * ss), -1e9)
+        for th in np.linspace(0, math.pi, 700) + (0 if near else math.pi):
+            for ph in np.linspace(0, 2 * math.pi, 180):
+                n = np.array((math.cos(ph) * math.cos(th), math.cos(ph) * math.sin(th), math.sin(ph)))
+                X, Y, Z = (TUBE_R * math.cos(th), TUBE_R * math.sin(th), 0) + n * TUBE_r
+                x, y, d = int((TUBE_X + 0.5 + X) * ss), int((TUBE_Y + 0.5 + Y * 0.5 - Z * 0.87) * ss), Y * 0.87 + Z * 0.5
+                if d > depth[y, x]:
+                    depth[y, x] = d
+                    lit = n @ light
+                    label[y, x] = (int(th / (2 * math.pi) * 12 + 0.5) % 2) * 3 + (0 if lit > 0.72 else 1 if lit > -0.05 else 2)
+        img = np.zeros((48, 48, 4))
+        for y in range(48):
+            for x in range(48):
+                cell = label[y * ss:(y + 1) * ss, x * ss:(x + 1) * ss].ravel()
+                cell = cell[cell >= 0]
+                if len(cell) >= ss * ss / 2:
+                    v = np.bincount(cell).argmax()
+                    img[y, x] = rgb((white + blue)[v])
+        halves.append(img)
+    tones = halves[1][..., 3] > 0
+    whole = (halves[0][..., 3] > 0) | (halves[1][..., 3] > 0)
+    for img in halves:  # outline on the outside, so no tone is lost
+        m = img[..., 3] > 0
+        q = np.pad(m, 1)
+        Y, X = np.mgrid[0:48, 0:48]
+        hole = np.hypot((X - TUBE_X) / TUBE_R, (Y - TUBE_Y) / (TUBE_R / 2)) < 1
+        edge = ~m & ~whole & ~hole & (q[:-2, 1:-1] | q[2:, 1:-1] | q[1:-1, :-2] | q[1:-1, 2:])
+        img[edge] = INK
+    # the top edge of the near half, where it crosses the cat
+    for x in range(14, 34):
+        ys = np.where(tones[:, x])[0]
+        if len(ys):
+            halves[1][ys[0] - 1, x] = INK
+    # dark water inside the ring
+    halves[0][hole & (halves[0][..., 3] == 0)] = rgb("#1d4c70", 200)
+    return halves
 
-    cat = np.zeros((48, 48, 4))
-    def blob(x, y, w, h, c):
-        m = np.hypot((X - x) / w, (Y - y) / h)
-        cat[m < 1 + 1.0 / min(w, h)] = INK
-        cat[m < 1] = rgb(c)
-    # tail up behind the cat when seen from the front or side
-    sway = 1 if paddle else 0
-    tail = {"E": [(13, 29), (12, 28), (11, 27), (11, 26), (10, 25), (10, 24), (9 - sway, 23), (9 - sway, 22), (9 - sway, 21), (10 - sway, 20), (11 - sway, 19)],
-            "S": [(32, 28), (33, 27), (34, 26), (34, 25), (35, 24), (35 + sway, 23), (35 + sway, 22), (34 + sway, 21)], "N": []}[kind]
-    stroke(cat, tail)
-    # torso
-    bx = cx + (1 if kind == "E" else 0)
-    blob(bx, 28, 6.4, 7.5, "#eda860")
-    m = np.hypot((X - bx) / 6.4, (Y - 28) / 7.5) < 1
-    if kind == "N":
-        for row in (25, 28, 31):
-            cat[m & (Y == row) & (np.abs(X - bx) < 5)] = rgb("#c28548")
+
+def floaty(direction, paddle, closed, tube):
+    """the cat sits low and round: chin by the rim, front paws hooked over it"""
+    flip = direction in ("W", "SW")
+    kind = "E" if direction in ("E", "W", "SE", "SW") else direction[0]
+    img = np.zeros((48, 48, 4))
+    Y, X = np.mgrid[0:48, 0:48]
+    fur, dark, cream = rgb("#eda860"), rgb("#c28548"), rgb("#f8dc9b")
+
+    def over(src):
+        img[src[..., 3] > 0] = src[src[..., 3] > 0]
+
+    over(tube[0])
+    if kind == "E":
+        s = paddle
+        stroke(img, [(16, 29), (15, 28), (14, 27), (13, 26), (13, 25), (12, 24), (12 - s, 23), (12 - s, 22), (12 - s, 21), (13 - s, 20)])
+
+    # a round body filling the ring
+    if kind == "E":
+        tops = np.interp(X[0], [15, 16, 18, 21, 25, 29, 31], [32, 28.5, 26.6, 25.4, 25, 26, 31], left=99, right=99)
+        body = (Y >= tops) & (Y < 36)
     else:
-        fx = bx + (2 if kind == "E" else 0)
-        cat[m & (np.hypot((X - fx) / 3.4, (Y - 28) / 6) < 1)] = rgb("#f8dc9b")
-        cat[m & (Y < 25)] = rgb("#e6ca8e") if kind == "S" else rgb("#c78b50")
-    # everything in front of the hole's near edge is hidden by the ring
-    near = hy + hry * np.sqrt(np.maximum(0, 1 - ((X - hx) / hrx) ** 2))
-    cat[(Y > near) | ((np.abs(X - hx) > hrx) & (Y > hy))] = 0
+        body = (np.abs(X - 23.5) < 8.6 * np.sqrt(np.clip(1 - ((33 - Y) / 10) ** 2, 0, 1))) & (Y < 36)
+    q = np.pad(body, 1)
+    img[~body & (q[2:, 1:-1] | q[1:-1, :-2] | q[1:-1, 2:]) & (Y < 34)] = INK
+    img[body] = fur
+    rim = np.roll(body, -1, 1) & body  # a pixel of shade down the right side
+    img[body & ~rim] = dark
+    if kind == "E":
+        for x, y, n in ((18, 27, 3), (21, 26, 4), (24, 25, 3)):
+            img[y:y + n, x] = dark
+        img[body & (X > 26) & (Y > 29)] = cream
+    elif kind == "S":
+        img[body & (np.hypot((X - 23.5) / 4, (Y - 31) / 5) < 1)] = cream
+    else:
+        for y, w in ((27, 3), (29, 5), (31, 4)):
+            img[y, 24 - w:24 + w] = dark
+
+    img[35:] = np.where(tube[0][35:, :, 3:] > 0, tube[0][35:], 0)
+    over(tube[1])
+
+    # head, with a shadow under the chin
     head = cat_head(kind, closed)
     hh, hw = head.shape[:2]
-    left = {"S": 16, "E": 19, "N": 16}[kind]
-    y0 = 25 - hh
-    sub = cat[y0:y0 + hh, left:left + hw]
-    sub[head[..., 3] > 0] = head[head[..., 3] > 0]
-    img[cat[..., 3] > 0] = cat[cat[..., 3] > 0]
-
-    # paws hooked over the ring
-    def paw(x, y):
-        img[y - 1:y + 4, x:x + 5] = INK
-        img[y:y + 3, x - 1 + 0:x + 6] = np.where(img[y:y + 3, x - 1:x + 6, 3:] > 0, INK, INK)
-        img[y:y + 3, x:x + 5] = rgb("#f8dc9b")
-        img[y - 1, x:x + 5] = rgb("#eda860")
-        img[y - 2, x:x + 5] = INK
-        img[y + 1:y + 3, x + 2] = rgb("#c78b50")
-    d = paddle
+    left, bottom = {"S": (17, 30), "E": (20, 30), "N": (16, 27)}[kind]
     if kind == "S":
-        paw(14, 31 + d); paw(28, 32 - d)
+        img[bottom, 21:27] = rgb("#9e6132")
     elif kind == "E":
-        paw(32, 28 + d); paw(27, 33 - d)
-    else:  # from behind: just the tail hanging over the near side
-        sway = 1 if d else 0
-        stroke(img, [(26, 31), (27, 32), (28, 33), (30, 34), (31, 34), (33, 34), (34, 33), (35, 32), (36, 31 - sway), (36, 30 - sway), (36 + sway, 29 - sway), (36 + sway, 28 - sway)])
-    return img[:, ::-1] if flip and kind == "E" else img
+        img[bottom, 24:29] = rgb("#9e6132")
+    # whiskers would clump against the fur
+    if kind != "E":
+        head[:, 0] = head[:, 13 if kind == "S" else 14:] = 0
+    sub = img[bottom - hh:bottom, left:left + hw]
+    sub[head[..., 3] > 0] = head[head[..., 3] > 0]
+
+    # front legs come down over the rim, no outline on top so they grow out of the chest
+    def paw(x, y):
+        img[y:y + 4, x:x + 4] = INK
+        img[y + 4, x + 1:x + 3] = INK
+        img[y:y + 4, x + 1:x + 3] = fur
+        img[y + 2:y + 4, x + 1:x + 3] = cream
+
+    if kind == "S":
+        paw(17, 31 + paddle)
+        paw(27, 32 - paddle)
+    elif kind == "E":
+        paw(29, 31 + paddle)
+        paw(24, 32 - paddle)
+    else:
+        s = paddle
+        stroke(img, [(25, 33), (27, 34), (28, 34), (30, 33), (31, 33), (32, 32), (33, 31), (34, 30), (34 + s, 29), (34 + s, 28)])
+    return img[:, ::-1] if flip else img
 
 
 def make_floaty():
     dirs = ["N", "S", "E", "W", "NE", "NW", "SE", "SW"]
+    tube = make_tube()
     sheet = np.zeros((48 * 4, 48 * 8, 4))
     for r in range(4):
         for c, d in enumerate(dirs):
-            sheet[r * 48:r * 48 + 48, c * 48:c * 48 + 48] = floaty(d, r % 2, r > 1)
+            sheet[r * 48:r * 48 + 48, c * 48:c * 48 + 48] = floaty(d, r % 2, r > 1, tube)
     save(sheet, "cat_float")
-    # pale legs seen through the water, 2 kicks of 24x16
+    # hind legs seen through the water, 2 kicks of 24x16
     img = np.zeros((16, 48, 4))
     for f in range(2):
-        for x0, ln in ((5, 11 + 3 * f), (14, 14 - 3 * f)):
+        for x0, ln, lean in ((5, 7 + 3 * f, -1), (14, 10 - 3 * f, 1)):
             for y in range(ln):
-                img[y, f * 24 + x0 + (y // 5):f * 24 + x0 + 5 - (y > ln - 3) + (y // 5)] = rgb("#dff8ee", 105 - y * 4)
+                x = f * 24 + x0 + (lean if y > ln - 4 else 0)
+                w0, w1 = (1, 4) if y == ln - 1 else (0, 5)
+                img[y, x + w0:x + w1] = rgb("#f2d9a8" if y > ln - 4 else "#d9a873", 120 - y * 6)
     save(img, "cat_float_legs")
 
 

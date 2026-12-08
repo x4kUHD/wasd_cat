@@ -1,7 +1,8 @@
-// THE POND: water, koi, lily pads, dock, and the cat's donut floaty
+// THE POND: water, koi, lily pads, dock, and the cat's swim tube
 // loaded before main.js. anything of main.js's is only touched once the game is running
 const pondImg = (name) => Object.assign(new Image(), { src: `sprites/${name}.png` })
 const pondBase = pondImg("pond_base")
+const pondShore = pondImg("pond_shore")     // rocks and grass, over the moving water
 const pondShimmer = pondImg("pond_shimmer") // 16 frames, 4 to a row
 const pondDock = pondImg("pond_dock")
 const pondPost = pondImg("pond_post")
@@ -166,12 +167,12 @@ function bigSplash(x, y, strength) {
     }
 }
 
-// the donut bursts into sprinkles
+// the tube bursts into scraps
 function popFloaty(x, y) {
-    const colors = ["#ee96b2", "#f9bdd0", "#ffe382", "#6b8fe0", "#e2455f", "#e6ac62"]
+    const colors = ["#ffffff", "#94b4ee", "#c3dafc", "#6885cf"]
     for (let i = 0; i < 14; i++) {
         particles.push({
-            type: "sprinkle", x: x + rand(-14, 14), y: y - rand(0, 8),
+            type: "scrap", x: x + rand(-14, 14), y: y - rand(0, 8),
             vx: rand(-55, 55), vy: rand(-95, -35), floor: y + rand(0, 10),
             color: colors[i % colors.length], age: 0, life: rand(0.6, 1)
         })
@@ -250,7 +251,7 @@ function updateSwim(dt, landed) {
     const popped = SWIM.POP_DELAY + SWIM.POP_TIME * 0.45
     if (before < popped && swim.time >= popped) {
         spawnDrops(feet.x, feet.y, 12, 75)
-        addRipple(feet.x, feet.y, 14, 32, 1, 0.9)
+        addRipple(feet.x, feet.y - 5, 12, 30, 1, 0.9)
     }
     if (swim.time < popped) return
 
@@ -263,7 +264,7 @@ function updateSwim(dt, landed) {
             addRipple(feet.x - swim.vx / speed * 12, feet.y - swim.vy / speed * 5, 8, 24, 0.8, 0.65)
         } else {
             swim.rippleTimer = 1.5
-            addRipple(feet.x, feet.y, 17, 33, 1.8, 0.6)
+            addRipple(feet.x, feet.y - 5, 17, 32, 1.8, 0.6)
         }
     }
     // paws throw water while paddling
@@ -274,7 +275,7 @@ function updateSwim(dt, landed) {
         // off either side of the floaty, across the way it is heading
         const nx = speed > 1 ? -swim.vy / speed : 1
         const ny = speed > 1 ? swim.vx / speed : 0
-        spawnDrops(feet.x + nx * 19 * side, feet.y + ny * 8 * side, 3, 55)
+        spawnDrops(feet.x + nx * 15 * side, feet.y - 4 + ny * 8 * side, 3, 55)
     }
 }
 
@@ -446,6 +447,8 @@ function drawPond() {
             snap(pad.x - 14 + sway) - camera.x, snap(pad.y - 11) - camera.y, 28, 22)
     }
 
+    ctx.drawImage(pondShore, left, top)
+
     if (swim.on) drawUnderFloaty()
     // far posts, then the deck over them
     for (const u of [0.45, 0.93]) {
@@ -488,18 +491,19 @@ function drawUnderFloaty() {
     const x = snap(feet.x) - camera.x
     const y = snap(feet.y) - camera.y
     ctx.fillStyle = "rgba(12, 48, 78, 0.35)"
-    ctx.fillRect(x - 17, y + 2, 34, 5)
-    ctx.fillRect(x - 14, y + 7, 28, 2)
-    ctx.fillRect(x - 9, y + 9, 18, 1)
+    for (let row = -7; row <= 7; row++) {
+        const half = Math.round(15 * Math.sqrt(1 - (row / 7.5) ** 2))
+        ctx.fillRect(x - half, y - 3 + row, half * 2, 1)
+    }
     const moving = swim.still === 0
     const kick = Math.floor(swim.time * (moving ? 6 : 1.5)) % 2
     for (let row = 0; row < 16; row += 2) {
         const wave = Math.round(Math.sin(pondTime * 4 + row * 0.6))
-        ctx.drawImage(catFloatLegs, kick * 24, row, 24, 2, x - 12 + wave, y + 6 + row, 24, 2)
+        ctx.drawImage(catFloatLegs, kick * 24, row, 24, 2, x - 12 + wave, y + row, 24, 2)
     }
     const breathe = Math.sin(pondTime * 2.2)
-    drawRing(feet.x, feet.y - 1, 22 + breathe, 0.9, 0.35, pondTime * 0.5)
-    drawRing(feet.x, feet.y, 26 + breathe * 2, 0.5, 0.7, 2 - pondTime * 0.4)
+    drawRing(feet.x - 0.5, feet.y - 6, 18 + breathe * 0.6, 0.85, 0.4, pondTime * 0.5)
+    drawRing(feet.x - 0.5, feet.y - 5, 23 + breathe, 0.4, 0.7, 2 - pondTime * 0.4)
 }
 
 function drawFloaty() {
@@ -509,7 +513,7 @@ function drawFloaty() {
     // shoots up out of the water, overshoots, settles
     const back = Math.min(1, t) - 1
     const up = 1 + 2.9 * back ** 3 + 1.9 * back ** 2
-    const sunk = Math.round(46 * (1 - up))
+    const sunk = Math.round(40 * (1 - up))
     const bob = t > 1 ? Math.round(Math.sin(swim.time * 2.4) * 1.1) : 0
 
     // facing the camera at rest
