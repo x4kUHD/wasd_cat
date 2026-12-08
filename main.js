@@ -155,9 +155,16 @@ function addBush(x, y, kind = randomBushKind()) {
     bushes.push({ x, y, kind, regrow: 0, shake: 0, rustleTimer: 0, touching: false, power: 0 })
 }
 
+// plain grass around the pond, so nothing is cut off by the shore
+for (let y = 0; y < CONFIG.MAP_HEIGHT; y++) {
+    for (let x = 0; x < CONFIG.MAP_WIDTH; x++) {
+        if (pondCoversTile(x, y)) mapL1[y][x] = TILE_TYPE.GRASS
+    }
+}
+
 // one of each next to spawn so they are visible right away
-addBush(22, 20, "berry")
-addBush(23, 22, "bounce")
+addBush(22, 18, "berry")
+addBush(20, 22, "bounce") // right by the water, for cannonballs
 addBush(17, 22, "plain")
 addBush(17, 19, "wisp")
 
@@ -165,7 +172,7 @@ addBush(17, 19, "wisp")
 for (let y = 1; y < CONFIG.MAP_HEIGHT - 1; y++) {
     for (let x = 1; x < CONFIG.MAP_WIDTH - 1; x++) {
         const nearSpawn = Math.abs(x - userState.x) < 5 && Math.abs(y - userState.y) < 5
-        if (!nearSpawn && Math.random() < BUSH.CHANCE) addBush(x, y)
+        if (!nearSpawn && !pondCoversTile(x, y) && Math.random() < BUSH.CHANCE) addBush(x, y)
     }
 }
 // draw back to front
@@ -290,7 +297,9 @@ function updateParticles(dt) {
             particles.splice(i, 1)
             continue
         }
-        if (p.type === "wisp") {
+        if (p.type === "drop") {
+            updateDrop(p, dt)
+        } else if (p.type === "wisp") {
             p.angle += 2.4 * dt
             const follow = 1 - Math.exp(-p.chase * dt)
             p.x += (cat.x + Math.cos(p.angle) * p.radius - p.x) * follow
@@ -342,6 +351,17 @@ function drawParticles() {
             ctx.fillStyle = p.color
             ctx.fillRect(x, y, 2, 1)
             ctx.fillRect(x + 1, y + 1, 2, 1)
+        } else if (p.type === "drop") {
+            ctx.globalAlpha = 1
+            const top = Math.round(p.y - p.z - camera.y)
+            // stretched while moving fast
+            ctx.fillStyle = "#f4fffd"
+            ctx.fillRect(x, top, p.big ? 2 : 1, Math.abs(p.vz) > 60 ? 3 : 2)
+            ctx.fillStyle = "#8fdcea"
+            ctx.fillRect(x, top + (Math.abs(p.vz) > 60 ? 2 : 1), p.big ? 2 : 1, 1)
+        } else if (p.type === "sprinkle") {
+            ctx.fillStyle = p.color
+            ctx.fillRect(x, y, 2, 1)
         } else if (p.type === "berry") {
             ctx.fillStyle = "#d64237"
             ctx.fillRect(x, y, 2, 2)
@@ -438,6 +458,7 @@ function update(dt) {
     if (grab.mode === "holding") {
         updateHeld(dt)
         updateBushes(dt)
+        updatePond(dt)
         updateParticles(dt)
         updateCamera(dt)
         return
@@ -451,8 +472,14 @@ function update(dt) {
     let newY = userState.y
 
     const move = moveInput()
-    newX += move.x * dist
-    newY += move.y * dist
+    if (swim.on) {
+        const drift = swimStep(move, dt)
+        newX += drift.x
+        newY += drift.y
+    } else {
+        newX += move.x * dist
+        newY += move.y * dist
+    }
 
     // COLLISION
     // We check collision at the feet (y + 0.8)
@@ -490,10 +517,12 @@ function update(dt) {
 
     // JUMPING / FALLING
     userState.squash = Math.max(0, userState.squash - dt)
+    let landed = 0
     if (userState.z > 0) {
         userState.vz -= GRAVITY * dt
         userState.z += userState.vz * dt
         if (userState.z <= 0) {
+            landed = -userState.vz
             userState.z = 0
             userState.vz = 0
             userState.squash = SQUASH_TIME
@@ -501,7 +530,9 @@ function update(dt) {
         }
     }
 
+    updateSwim(dt, landed)
     updateBushes(dt)
+    updatePond(dt)
     updateParticles(dt)
     updateCamera(dt)
 }
@@ -589,6 +620,8 @@ function draw() {
         }
     }
 
+    drawPond()
+
     // L2: obstacles
     for (let i = view.top; i <= view.bottom; i++) {
         for (let j = view.left; j <= view.right; j++) {
@@ -612,16 +645,21 @@ function draw() {
         }
     }
 
-    // L3: player, with bushes sorted around them for depth
-    const onScreen = bushes.filter(b =>
-        b.x >= view.left && b.x <= view.right && b.y >= view.top && b.y <= view.bottom)
-    for (const bush of onScreen) {
-        if (bush.y < userState.y) drawBush(bush)
-    }
+    // L3: player, with bushes, reeds and posts sorted around them for depth
+    const behindCat = []
+    const inFrontOfCat = []
+    const feetY = userState.y * CONFIG.TILE_SIZE + 28
+    const standing = bushes
+        .filter(b => b.x >= view.left && b.x <= view.right && b.y >= view.top && b.y <= view.bottom)
+        .map(bush => ({ y: bush.y * CONFIG.TILE_SIZE + 28, draw: () => drawBush(bush) }))
+        .concat(pondProps())
+        .sort((a, b) => a.y - b.y)
+    for (const thing of standing) (thing.y < feetY ? behindCat : inFrontOfCat).push(thing)
+    for (const thing of behindCat) thing.draw()
+    if (!splashInFront()) drawSplashes()
     drawCat()
-    for (const bush of onScreen) {
-        if (bush.y >= userState.y) drawBush(bush)
-    }
+    for (const thing of inFrontOfCat) thing.draw()
+    if (splashInFront()) drawSplashes()
 
     // L4: overlays
     for (let i = view.top; i <= view.bottom; i++) {
@@ -681,7 +719,10 @@ function catCenter() {
 
 function drawShadow(x, y, height) {
     const w = Math.max(4, Math.round(9 - height / 12))
-    ctx.fillStyle = "rgba(68, 52, 34, 0.5)"
+    // blue on water, brown on land
+    const wx = x + camera.x
+    const wy = y + camera.y
+    ctx.fillStyle = isWater(wx, wy) && !onDock(wx, wy) ? "rgba(12, 48, 78, 0.45)" : "rgba(68, 52, 34, 0.5)"
     ctx.fillRect(x - w, y - 1, w * 2, 3)
     ctx.fillRect(x - w + 2, y - 2, w * 2 - 4, 1)
     ctx.fillRect(x - w + 2, y + 2, w * 2 - 4, 1)
@@ -689,11 +730,17 @@ function drawShadow(x, y, height) {
 
 function drawCat() {
     const size = CONFIG.TILE_SIZE
-    const x = snap(userState.x * size) - camera.x
+    // shivers side to side while shaking off water
+    const shiver = swim.shake > 0 ? (Math.floor(swim.shake * 22) % 2 ? 1 : -1) : 0
+    const x = snap(userState.x * size) - camera.x + shiver
     const y = snap(userState.y * size) - camera.y
 
     if (grab.mode === "holding") {
         drawShadow(x + 16, y + 28, 20) // where the cat will land
+        return
+    }
+    if (swim.on && userState.z === 0) {
+        drawFloaty()
         return
     }
     if (userState.z > 0) drawShadow(x + 16, y + 28, userState.z)
@@ -743,6 +790,7 @@ function mouseOverCat() {
 }
 
 function pickUp() {
+    endSwim()
     Object.assign(grab, { angle: 0, spin: 4, kick: 1, time: 0, lastX: mouseWorld().x })
     Object.assign(userState, { isMoving: false, z: 0, vz: 0, squash: 0 })
     setGrabMode("holding")
