@@ -158,7 +158,7 @@ function addBush(x, y, kind = randomBushKind()) {
 // plain grass around the pond, so nothing is cut off by the shore
 for (let y = 0; y < CONFIG.MAP_HEIGHT; y++) {
     for (let x = 0; x < CONFIG.MAP_WIDTH; x++) {
-        if (pondCoversTile(x, y)) mapL1[y][x] = TILE_TYPE.GRASS
+        if (pondCoversTile(x, y) || templeCoversTile(x, y)) mapL1[y][x] = TILE_TYPE.GRASS
     }
 }
 
@@ -166,13 +166,13 @@ for (let y = 0; y < CONFIG.MAP_HEIGHT; y++) {
 addBush(22, 18, "berry")
 addBush(20, 22, "bounce") // right by the water, for cannonballs
 addBush(17, 22, "plain")
-addBush(17, 19, "wisp")
+addBush(13, 21, "wisp")
 
 // scatter the rest, keeping the spawn area clear
 for (let y = 1; y < CONFIG.MAP_HEIGHT - 1; y++) {
     for (let x = 1; x < CONFIG.MAP_WIDTH - 1; x++) {
         const nearSpawn = Math.abs(x - userState.x) < 5 && Math.abs(y - userState.y) < 5
-        if (!nearSpawn && !pondCoversTile(x, y) && Math.random() < BUSH.CHANCE) addBush(x, y)
+        if (!nearSpawn && !pondCoversTile(x, y) && !templeCoversTile(x, y) && Math.random() < BUSH.CHANCE) addBush(x, y)
     }
 }
 // draw back to front
@@ -453,11 +453,18 @@ function goodTile(x, y) {
     return true
 }
 
+// can the cat stand with its top left at tile (x, y)? the map's tiles, plus the shrine inside and out
+function catCanStand(x, y) {
+    if (shrine.inside) return shrineAllows(x, y)
+    return goodTile(x, y + 1) && goodTile(x + 1, y + 1) && shrineAllows(x, y)
+}
+
 function update(dt) {
     updateBlink(dt)
+    updateShrine(dt)
     if (grab.mode === "holding") {
         updateHeld(dt)
-        updateBushes(dt)
+        if (!shrine.inside) updateBushes(dt)
         updatePond(dt)
         updateParticles(dt)
         updateCamera(dt)
@@ -481,19 +488,9 @@ function update(dt) {
         newY += move.y * dist
     }
 
-    // COLLISION
-    // We check collision at the feet (y + 0.8)
-    // We check both the left (x + 0.2) and right (x + 0.8) of the feet
-    const feetY = userState.y + 1;
-    const newFeetY = newY + 1;
-    // --- X MOVEMENT ---
-    if (goodTile(newX, feetY) && goodTile(newX + 1, feetY)) {
-        userState.x = newX;
-    }
-    // --- Y MOVEMENT ---
-    if (goodTile(userState.x, newFeetY) && goodTile(userState.x + 1, newFeetY)) {
-        userState.y = newY;
-    }
+    // COLLISION, checked at the feet, one axis at a time so the cat slides along walls
+    if (catCanStand(newX, userState.y)) userState.x = newX
+    if (catCanStand(userState.x, newY)) userState.y = newY
 
     // MOVEMENT
     // movement state for animation
@@ -530,8 +527,10 @@ function update(dt) {
         }
     }
 
-    updateSwim(dt, landed)
-    updateBushes(dt)
+    if (!shrine.inside) {
+        updateSwim(dt, landed)
+        updateBushes(dt)
+    }
     updatePond(dt)
     updateParticles(dt)
     updateCamera(dt)
@@ -565,15 +564,16 @@ function updateCamera(dt) {
     if (camera.x < 0) camera.x = 0;
     if (camera.y < 0) camera.y = 0;
 
-    // stop camera x,y from going beyond map width, height
-    const mapPixelWidth = CONFIG.MAP_WIDTH * CONFIG.TILE_SIZE;
-    const mapPixelHeight = CONFIG.MAP_HEIGHT * CONFIG.TILE_SIZE;
-
-    const maxCameraX = mapPixelWidth - (canvas.width / CONFIG.SCALE);
-    const maxCameraY = mapPixelHeight - (canvas.height / CONFIG.SCALE);
+    // stop camera x,y from going beyond the scene's width, height
+    const scene = sceneSize()
+    const maxCameraX = scene.w - (canvas.width / CONFIG.SCALE);
+    const maxCameraY = scene.h - (canvas.height / CONFIG.SCALE);
 
     if (camera.x > maxCameraX) camera.x = maxCameraX;
     if (camera.y > maxCameraY) camera.y = maxCameraY;
+    // a scene smaller than the screen sits in the middle
+    if (maxCameraX < 0) camera.x = maxCameraX / 2
+    if (maxCameraY < 0) camera.y = maxCameraY / 2
 
     // snap to screen pixels: crisp, and scrolls in small even steps
     camera.x = snap(camera.x);
@@ -594,6 +594,13 @@ function visibleTiles() {
 function draw() {
     // clear previous frame's pixels
     ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+    if (shrine.inside) {
+        drawShrineRoom()
+        drawHand()
+        drawShrineOverlay()
+        return
+    }
 
     const view = visibleTiles()
 
@@ -621,6 +628,7 @@ function draw() {
     }
 
     drawPond()
+    drawTempleGround()
 
     // L2: obstacles
     for (let i = view.top; i <= view.bottom; i++) {
@@ -652,12 +660,12 @@ function draw() {
     const standing = bushes
         .filter(b => b.x >= view.left && b.x <= view.right && b.y >= view.top && b.y <= view.bottom)
         .map(bush => ({ y: bush.y * CONFIG.TILE_SIZE + 28, draw: () => drawBush(bush) }))
-        .concat(pondProps())
+        .concat(pondProps(), templeProps())
         .sort((a, b) => a.y - b.y)
     for (const thing of standing) (thing.y < feetY ? behindCat : inFrontOfCat).push(thing)
     for (const thing of behindCat) thing.draw()
     if (!splashInFront()) drawSplashes()
-    drawCat()
+    if (!catInTempleDoor()) drawCat() // otherwise the shrine draws the cat inside its doorway
     for (const thing of inFrontOfCat) thing.draw()
     if (splashInFront()) drawSplashes()
 
@@ -679,6 +687,7 @@ function draw() {
     // L5: air
     drawParticles()
     drawHand()
+    drawShrineOverlay()
 }
 
 // BLINKING: random gaps, sometimes a double blink, and much more often while held
@@ -815,9 +824,10 @@ function updateHeld(dt) {
 
     // keep the landing spot under the hand and on the map
     const size = CONFIG.TILE_SIZE
-    const x = Math.min(Math.max(m.x / size - 0.5, 0), CONFIG.MAP_WIDTH - 1.01)
-    const y = Math.min(Math.max((m.y + HANG - 29) / size, 0), CONFIG.MAP_HEIGHT - 1.01)
-    if (goodTile(x, y + 1) && goodTile(x + 1, y + 1)) {
+    const scene = sceneSize()
+    const x = Math.min(Math.max(m.x / size - 0.5, 0), scene.w / size - 1.01)
+    const y = Math.min(Math.max((m.y + HANG - 29) / size, 0), scene.h / size - 1.01)
+    if (catCanStand(x, y)) {
         userState.x = x
         userState.y = y
     }
@@ -872,6 +882,7 @@ const stick = { x: 0, y: 0, pointer: null } // x, y from -1 to 1
 
 // keyboard and joystick combined. opposite keys cancel out
 function moveInput() {
+    if (shrine.auto) return shrine.auto // walking through a doorway
     const x = (keys.d ? 1 : 0) - (keys.a ? 1 : 0)
     const y = (keys.s ? 1 : 0) - (keys.w ? 1 : 0)
     return x || y ? { x, y } : { x: stick.x, y: stick.y }
@@ -943,6 +954,7 @@ canvas.addEventListener("pointerdown", (e) => {
 })
 
 grabButton.addEventListener("click", () => {
+    if (shrine.trans) return
     if (grab.mode === "off") setGrabMode("reaching")
     else letGo()
     grabButton.blur() // so space / enter don't press it again
